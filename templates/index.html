@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <title>GeoDXF - Tu Mapa a CAD</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗺️</text></svg>">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css"/>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+    
+    <style>
+        :root {
+            --bg-dark: #2c3e50; --bg-light: #34495e;
+            --text-color: #ecf0f1; --pastel-accent: #3498db; --border-color: #4a627a;
+        }
+        html, body {
+            height: 100%; margin: 0; padding: 0; background-color: var(--bg-dark);
+            color: var(--text-color); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            overflow: hidden;
+        }
+        #map { height: 100vh; width: 100vw; }
+        #controls {
+            position: absolute; top: 20px; left: 60px; z-index: 1000; background: var(--bg-light);
+            padding: 15px 20px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            border: 1px solid var(--border-color);
+        }
+        #controls h3 { margin: 0 0 15px 0; font-weight: 500; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; }
+        #controls label { display: block; margin-bottom: 8px; cursor: pointer; }
+        #search-container { margin-bottom: 15px; }
+        #search-input { background-color: var(--bg-dark); color: var(--text-color); border: 1px solid var(--border-color); padding: 8px 10px; border-radius: 4px; width: 200px; }
+        #search-button { background-color: var(--pastel-accent); color: white; border: none; padding: 8px 12px; border-radius: 4px; cursor: pointer; margin-left: 5px; }
+        #loader { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 20px 30px; background: rgba(0, 0, 0, 0.8); color: white; border-radius: 10px; z-index: 2000; font-size: 1.2em; text-align: center; }
+        .leaflet-tooltip { background-color: rgba(44, 62, 80, 0.9) !important; border: 1px solid var(--border-color) !important; color: var(--text-color) !important; box-shadow: none !important; }
+        
+        /* === ESTILOS MEJORADOS PARA EL TUTORIAL === */
+        #modal-overlay {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.7); z-index: 3000;
+            justify-content: center; align-items: center;
+        }
+        #tutorial-modal {
+            background: var(--bg-light); padding: 30px; border-radius: 8px;
+            max-width: 500px; text-align: left; border: 1px solid var(--border-color);
+            position: relative; /* Necesario para posicionar la 'X' */
+        }
+        #tutorial-modal h2 { margin-top: 0; color: var(--pastel-accent); }
+        #tutorial-modal p, #tutorial-modal li { line-height: 1.6; }
+        #tutorial-modal button { background-color: var(--pastel-accent); color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; display: block; margin: 20px auto 0 auto; }
+        .close-x {
+            position: absolute; top: 10px; right: 15px; font-size: 2em;
+            font-weight: bold; line-height: 1; cursor: pointer; color: #bdc3c7;
+            transition: color 0.2s;
+        }
+        .close-x:hover { color: white; }
+    </style>
+</head>
+<body>
+
+<div id="modal-overlay">
+    <div id="tutorial-modal">
+        <!-- === NUEVO: BOTÓN DE 'X' PARA CERRAR === -->
+        <span class="close-x">&times;</span>
+
+        <h2>¡Bienvenido a GeoDXF!</h2>
+        <p>Esta herramienta te permite exportar mapas a archivos DXF para AutoCAD.</p>
+        <h4>Cómo funciona:</h4>
+        <ol>
+            <li><strong>Encuentra tu sitio:</strong> Usa el buscador para ir a una ubicación.</li>
+            <li><strong>Elige las capas:</strong> Selecciona qué elementos del mapa quieres incluir.</li>
+            <li><strong>Dibuja un área:</strong> Usa el botón de rectángulo (⬛) en el mapa para seleccionar la zona a exportar.</li>
+            <li><strong>¡Listo!</strong> La descarga del archivo DXF comenzará automáticamente.</li>
+        </ol>
+        <button id="close-tutorial">Entendido, ¡vamos a empezar!</button>
+    </div>
+</div>
+
+<div id="controls">
+    <div id="search-container">
+        <h3>Buscar Ubicación</h3>
+        <input type="text" id="search-input" placeholder="Ej: Caracas, Venezuela">
+        <button id="search-button">Buscar</button>
+    </div>
+    <h3>Capas a Incluir</h3>
+    <label><input type="checkbox" id="check-calles" name="layer" value="calles" checked> Calles</label>
+    <label><input type="checkbox" id="check-edificios" name="layer" value="edificios" checked> Edificios</label>
+    <label><input type="checkbox" id="check-topografia" name="layer" value="topografia"> Topografía</label>
+</div>
+
+<div id="map"></div>
+<div id="loader">Generando DXF...<br><small>Esto puede tardar un momento.</small></div>
+
+<script>
+    var map = L.map('map').setView([8.5, -66.5], 6);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+    var drawnItems = new L.FeatureGroup();
+    map.addLayer(drawnItems);
+    var drawControl = new L.Control.Draw({ edit: { featureGroup: drawnItems }, draw: { polyline: false, polygon: false, circle: false, marker: false, circlemarker: false, rectangle: { shapeOptions: { color: 'var(--pastel-accent)', weight: 2, fillOpacity: 0.1 } } } });
+    map.addControl(drawControl);
+
+    map.on(L.Draw.Event.CREATED, function (event) {
+        drawnItems.clearLayers();
+        var layer = event.layer;
+        drawnItems.addLayer(layer);
+        var bounds = layer.getBounds();
+        var height = bounds.getSouthWest().distanceTo(bounds.getNorthWest());
+        var width = bounds.getNorthEast().distanceTo(bounds.getNorthWest());
+        var areaInKm2 = (height * width) / 1000000;
+        layer.bindTooltip(`Área: ${areaInKm2.toFixed(2)} km²`, { permanent: true, direction: 'center' }).openTooltip();
+        
+        var selectedLayers = [];
+        document.querySelectorAll('#controls input[name="layer"]:checked').forEach(c => selectedLayers.push(c.value));
+        if (selectedLayers.length === 0) { alert("Selecciona al menos una capa."); drawnItems.clearLayers(); return; }
+        var data = { bounds: { north: bounds.getNorth(), south: bounds.getSouth(), east: bounds.getEast(), west: bounds.getWest() }, layers: selectedLayers };
+        document.getElementById('loader').style.display = 'block';
+
+        fetch('/generate_dxf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+        .then(response => response.ok ? response.blob() : response.text().then(text => { throw new Error(text) }))
+        .then(blob => {
+            var url = window.URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.style.display = 'none'; a.href = url; a.download = 'GeoDXF_Export.dxf';
+            document.body.appendChild(a); a.click();
+            window.URL.revokeObjectURL(url);
+        })
+        .catch(error => { console.error('Error:', error); alert('Error al generar el DXF:\n\n' + error.message); })
+        .finally(() => { document.getElementById('loader').style.display = 'none'; });
+    });
+
+    const searchInput = document.getElementById('search-input');
+    const searchButton = document.getElementById('search-button');
+    function performSearch() {
+        const query = searchInput.value;
+        if (!query) return;
+        const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1`;
+        fetch(url).then(r => r.json()).then(data => {
+            if (data.length > 0) map.setView([data[0].lat, data[0].lon], 16);
+            else alert('Ubicación no encontrada.');
+        }).catch(error => { console.error('Error en la búsqueda:', error); alert('No se pudo realizar la búsqueda.'); });
+    }
+    searchButton.addEventListener('click', performSearch);
+    searchInput.addEventListener('keydown', function(event) { if (event.key === 'Enter') performSearch(); });
+
+    // === LÓGICA DEL TUTORIAL MEJORADA Y CENTRALIZADA ===
+    document.addEventListener('DOMContentLoaded', function() {
+        const modalOverlay = document.getElementById('modal-overlay');
+        const closeButton = document.getElementById('close-tutorial');
+        const closeX = document.querySelector('.close-x');
+        const visitedFlag = 'geoDxfVisited';
+
+        // Función central para cerrar el modal
+        function closeModal() {
+            modalOverlay.style.display = 'none';
+            localStorage.setItem(visitedFlag, 'true');
+        }
+
+        // Mostrar u ocultar al cargar la página
+        if (localStorage.getItem(visitedFlag)) {
+            closeModal(); // Usamos la función para asegurar que la bandera se ponga bien
+        } else {
+            modalOverlay.style.display = 'flex';
+        }
+
+        // Asignar eventos de cierre
+        closeButton.addEventListener('click', closeModal);
+        closeX.addEventListener('click', closeModal);
+        modalOverlay.addEventListener('click', function(event) {
+            // Si el elemento clickeado es el fondo (overlay), y no la ventana del tutorial
+            if (event.target === modalOverlay) {
+                closeModal();
+            }
+        });
+    });
+</script>
+
+</body>
+</html>
